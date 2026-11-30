@@ -18,7 +18,7 @@ fi
 unset access_tokens_perms
 
 {{- if eq .profile "work" }}
-export LLMWIKI_HOME="${HOME}/Documents/clearsense-kb"
+export LLMWIKI_HOME="${HOME}/Documents/cs-llm-wiki/"
 {{ end -}}
 
 {{- range .additional_path_entries }}
