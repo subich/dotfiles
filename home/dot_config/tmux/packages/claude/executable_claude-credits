@@ -4,10 +4,14 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import json
+import os
 import subprocess
+import tempfile
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Literal, Protocol, Self, TypedDict
 from urllib.request import Request, urlopen
@@ -83,8 +87,10 @@ def _cacheable_usage(response: Mapping[str, object]) -> _CachedUsage:
     return {"five_hour": usage["five_hour"], "seven_day": usage["seven_day"]}
 
 
-def format_usage(usage: _CachedUsage) -> str:
+def format_usage(usage: _CachedUsage | None) -> str:
     """Format the most constrained Claude usage window for tmux."""
+    if usage is None:
+        return "Claude unavailable"
     return f"{round(max(usage['five_hour'], usage['seven_day']))}%"
 
 
@@ -176,8 +182,8 @@ def fetch_usage(
     return decoded_response
 
 
-def read_cache(cache_path: Path) -> tuple[float, _CachedUsage] | None:
-    """Read a valid cached usage entry."""
+def read_cache(cache_path: Path) -> tuple[float, _CachedUsage | None] | None:
+    """Read a valid cache entry; a None usage records a failed attempt."""
     try:
         cache = json.loads(cache_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -188,6 +194,8 @@ def read_cache(cache_path: Path) -> tuple[float, _CachedUsage] | None:
     usage = cache.get("usage")
     if isinstance(timestamp, bool) or not isinstance(timestamp, int | float):
         return None
+    if usage is None:
+        return float(timestamp), None
     if not isinstance(usage, dict):
         return None
     try:
@@ -198,20 +206,54 @@ def read_cache(cache_path: Path) -> tuple[float, _CachedUsage] | None:
         return None
 
 
-def write_cache(cache_path: Path, timestamp: float, usage: _CachedUsage) -> None:
+def write_cache(
+    cache_path: Path,
+    timestamp: float,
+    usage: _CachedUsage | None,
+) -> None:
     """Write the usage data needed by tmux without retaining account details."""
     cache_path.parent.mkdir(parents=True, exist_ok=True)
-    cache_path.write_text(
-        json.dumps({"timestamp": timestamp, "usage": usage}),
+    # Replace the file atomically so a reader never sees a partial write.
+    with tempfile.NamedTemporaryFile(
+        "w",
+        dir=cache_path.parent,
+        prefix=f".{cache_path.name}.",
+        delete=False,
         encoding="utf-8",
-    )
+    ) as temp_file:
+        temp_path = Path(temp_file.name)
+        try:
+            json.dump({"timestamp": timestamp, "usage": usage}, temp_file)
+        except BaseException:
+            temp_file.close()
+            temp_path.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(temp_path, cache_path)
+    except BaseException:
+        temp_path.unlink(missing_ok=True)
+        raise
+
+
+@contextlib.contextmanager
+def _refresh_lock(cache_path: Path) -> Iterator[None]:
+    """Serialize refreshes across the concurrent tmux status commands.
+
+    tmux runs the percentage, fg-color, and bg-color commands at the same
+    time. Without a lock, each one calls the API when the cache expires.
+    """
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = cache_path.with_name(f"{cache_path.name}.lock")
+    with lock_path.open("w") as lock_file:
+        fcntl.flock(lock_file, fcntl.LOCK_EX)
+        yield
 
 
 def get_output(
     *,
     clock: Callable[[], float],
-    read_cache: Callable[[], tuple[float, _CachedUsage] | None],
-    write_cache: Callable[[float, _CachedUsage], None],
+    read_cache: Callable[[], tuple[float, _CachedUsage | None] | None],
+    write_cache: Callable[[float, _CachedUsage | None], None],
     load_access_token: Callable[[], str],
     fetch_usage: Callable[[str], Mapping[str, object]],
 ) -> str:
@@ -220,14 +262,11 @@ def get_output(
     cached_usage = read_cache()
     stale_usage: _CachedUsage | None = None
     if cached_usage is not None:
-        cached_at, usage = cached_usage
+        cached_at, stale_usage = cached_usage
         if now - cached_at < _CACHE_TTL_SECONDS:
-            return format_usage(usage)
-        stale_usage = usage
+            return format_usage(stale_usage)
     try:
         usage = _cacheable_usage(fetch_usage(load_access_token()))
-        write_cache(now, usage)
-        return format_usage(usage)
     except (
         OSError,
         subprocess.SubprocessError,
@@ -236,9 +275,14 @@ def get_output(
         TypeError,
         ValueError,
     ):
-        if stale_usage is not None:
-            return format_usage(stale_usage)
-        return "Claude unavailable"
+        # Save the attempt time with the last known usage so retries wait out
+        # the TTL; retrying every status interval keeps the API rate limit
+        # tripped.
+        usage = stale_usage
+    # A cache that cannot be written only costs an extra API call next time.
+    with contextlib.suppress(OSError):
+        write_cache(now, usage)
+    return format_usage(usage)
 
 
 def _parse_output_mode(argv: Sequence[str] | None = None) -> str:
@@ -265,13 +309,16 @@ def main(
     print_output: Callable[[str], object] = print,
 ) -> int:
     """Print Claude usage or a configured tmux status color."""
-    output = get_output(
-        clock=clock,
-        read_cache=lambda: read_cache(cache_path),
-        write_cache=lambda timestamp, usage: write_cache(cache_path, timestamp, usage),
-        load_access_token=load_access_token,
-        fetch_usage=fetch_usage,
-    )
+    with _refresh_lock(cache_path):
+        output = get_output(
+            clock=clock,
+            read_cache=lambda: read_cache(cache_path),
+            write_cache=lambda timestamp, usage: write_cache(
+                cache_path, timestamp, usage
+            ),
+            load_access_token=load_access_token,
+            fetch_usage=fetch_usage,
+        )
     print_output(_format_output(output, output_mode, get_option))
     return 0
 

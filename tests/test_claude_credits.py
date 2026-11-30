@@ -2,6 +2,8 @@ import importlib.machinery
 import importlib.util
 import json
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -160,18 +162,76 @@ def test_refreshes_stale_cache_and_writes_minimal_usage():
     assert saved_entries == [(400.0, {"five_hour": 24.4, "seven_day": 10.0})]
 
 
-def test_returns_stale_cached_usage_when_refresh_fails():
+def test_failed_refresh_keeps_stale_usage_and_records_attempt():
+    module = load_module()
+    saved_entries = []
+    stale_usage = {"five_hour": 24.4, "seven_day": 10.0}
+
+    assert (
+        module.get_output(
+            clock=lambda: 400.0,
+            read_cache=lambda: (1.0, stale_usage),
+            write_cache=lambda timestamp, usage: saved_entries.append(
+                (timestamp, usage)
+            ),
+            load_access_token=lambda: "token",
+            fetch_usage=lambda _token: (_ for _ in ()).throw(OSError("429")),
+        )
+        == "24%"
+    )
+    # The attempt time is saved so the next status refresh waits out the TTL
+    # instead of hitting a rate-limited API again.
+    assert saved_entries == [(400.0, stale_usage)]
+
+
+def test_failed_refresh_without_cache_records_unavailable_attempt():
+    module = load_module()
+    saved_entries = []
+
+    assert (
+        module.get_output(
+            clock=lambda: 400.0,
+            read_cache=lambda: None,
+            write_cache=lambda timestamp, usage: saved_entries.append(
+                (timestamp, usage)
+            ),
+            load_access_token=lambda: "token",
+            fetch_usage=lambda _token: (_ for _ in ()).throw(OSError("429")),
+        )
+        == "Claude unavailable"
+    )
+    assert saved_entries == [(400.0, None)]
+
+
+def test_recent_failed_attempt_skips_refresh():
+    module = load_module()
+    refreshes = []
+
+    assert (
+        module.get_output(
+            clock=lambda: 400.0,
+            read_cache=lambda: (200.0, None),
+            write_cache=lambda _timestamp, _usage: None,
+            load_access_token=lambda: "token",
+            fetch_usage=lambda token: refreshes.append(token),
+        )
+        == "Claude unavailable"
+    )
+    assert refreshes == []
+
+
+def test_cache_write_failure_still_shows_fresh_usage():
     module = load_module()
 
     assert (
         module.get_output(
             clock=lambda: 400.0,
-            read_cache=lambda: (1.0, {"five_hour": 24.4, "seven_day": 10.0}),
+            read_cache=lambda: None,
             write_cache=lambda _timestamp, _usage: (_ for _ in ()).throw(
-                AssertionError("cache write")
+                OSError("read-only")
             ),
             load_access_token=lambda: "token",
-            fetch_usage=lambda _token: (_ for _ in ()).throw(OSError("network")),
+            fetch_usage=lambda _token: usage_response(),
         )
         == "24%"
     )
@@ -185,6 +245,58 @@ def test_cache_file_round_trip(tmp_path):
     module.write_cache(cache_path, 123.0, usage)
 
     assert module.read_cache(cache_path) == (123.0, usage)
+
+
+def test_cache_file_round_trips_failed_attempt(tmp_path):
+    module = load_module()
+    cache_path = tmp_path / "claude-credits.json"
+
+    module.write_cache(cache_path, 123.0, None)
+
+    assert module.read_cache(cache_path) == (123.0, None)
+
+
+def test_cache_write_replaces_file_without_leftovers(tmp_path):
+    module = load_module()
+    cache_path = tmp_path / "claude-credits.json"
+
+    module.write_cache(cache_path, 1.0, {"five_hour": 100.0, "seven_day": 100.0})
+    module.write_cache(cache_path, 2.0, {"five_hour": 4.0, "seven_day": 1.0})
+
+    assert json.loads(cache_path.read_text())["timestamp"] == 2.0
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "claude-credits.json"
+    ]
+
+
+def test_concurrent_runs_refresh_once(tmp_path):
+    module = load_module()
+    cache_path = tmp_path / "claude-credits.json"
+    fetches = []
+    outputs = []
+
+    def slow_fetch(_token):
+        fetches.append(1)
+        time.sleep(0.2)
+        return usage_response()
+
+    def run_main():
+        module.main(
+            cache_path=cache_path,
+            clock=lambda: 400.0,
+            load_access_token=lambda: "token",
+            fetch_usage=slow_fetch,
+            print_output=outputs.append,
+        )
+
+    threads = [threading.Thread(target=run_main) for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert len(fetches) == 1
+    assert outputs == ["24%", "24%", "24%"]
 
 
 def test_main_prints_clean_unavailable_status_when_usage_is_missing(tmp_path):
