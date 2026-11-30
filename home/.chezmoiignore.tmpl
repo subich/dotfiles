@@ -9,6 +9,12 @@
 **/__pycache__
 **/__pycache__/**
 
+# The Claude Code config is for personal development only.
+{{ if eq .profile "work" -}}
+.claude
+.claude/**
+{{- end }}
+
 # Ignore non-macOS files.
 {{ if ne .chezmoi.os "darwin" }}
 .chezmoiscripts/darwin/**
