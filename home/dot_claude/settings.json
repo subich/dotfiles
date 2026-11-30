@@ -1,0 +1,113 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(cargo fmt --check:*)",
+      "Bash(chezmoi diff *)",
+      "Bash(chezmoi diff)",
+      "Bash(terraform fmt -check:*)",
+      "Bash(terraform validate:*)",
+      "Bash(tmux show *)",
+      "Bash(uvx pyrefly check:*)",
+      "Bash(uvx ruff check:*)",
+      "Bash(uvx ruff format --check:*)"
+    ],
+    "deny": [
+      "Bash(git push --force-with-lease:*)",
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Read(**/*.key)",
+      "Read(**/*.p12)",
+      "Read(**/*.pem)",
+      "Read(**/*.pfx)",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(**/.secrets/**)",
+      "Read(**/secrets.json)",
+      "Read(~/.aws/credentials)",
+      "Read(~/.netrc)",
+      "Read(~/.npmrc)",
+      "Read(~/.pypirc)",
+      "Read(~/.ssh/id_*)"
+    ],
+    "ask": [
+      "Bash(cargo publish:*)",
+      "Bash(gh pr create:*)",
+      "Bash(gh pr merge:*)",
+      "Bash(git clean:*)",
+      "Bash(git commit:*)",
+      "Bash(git push:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(terraform apply:*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$HOME/.claude/hooks/bash_guard.py\"",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$HOME/.claude/hooks/secret_guard.py\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$HOME/.claude/hooks/stop_verify.py\" start",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$HOME/.claude/hooks/stop_verify.py\" stop",
+            "timeout": 120
+          }
+        ]
+      }
+    ]
+  },
+  "enableWorkflows": true,
+  "statusLine": {
+    "type": "command",
+    "command": "input=$(cat); dir=$(echo \"$input\" | jq -r '.workspace.current_dir // .cwd'); model=$(echo \"$input\" | jq -r '.model.display_name'); used=$(echo \"$input\" | jq -r '.context_window.used_percentage // empty'); branch=$(git -C \"$dir\" --no-optional-locks symbolic-ref --short -q HEAD 2>/dev/null || git -C \"$dir\" --no-optional-locks rev-parse --short HEAD 2>/dev/null); out=$(printf '\\033[36m%s\\033[0m' \"$(basename \"$dir\")\"); [ -n \"$branch\" ] && out=\"$out $(printf '\\033[32m(%s)\\033[0m' \"$branch\")\"; out=\"$out $(printf '\\033[33m%s\\033[0m' \"$model\")\"; [ -n \"$used\" ] && out=\"$out $(printf 'ctx:%.0f%%' \"$used\")\"; echo \"$out\""
+  },
+  "theme": "auto",
+  "inputNeededNotifEnabled": false,
+  "agentPushNotifEnabled": true,
+  "autoMode": {
+    "environment": [
+      "### User-specific",
+      "**Primary use of Claude Code**: personal software development (hobby apps, CLIs, dotfiles, keyboard firmware)",
+      "**Organization / cloud / CI deploy targets**: None configured",
+      "**Source control**: personal GitHub account `subich`; repos live under ~/Developer. Forks of public projects (qmk_firmware, miryoku_zmk, datamodel-code-generator, sidekick.nvim) have public upstreams that are not push destinations",
+      "**Internal sharing / snippet hosting**: None — treat public paste/gist services as outside the trust boundary",
+      "**Sensitive data locations**: `.env` files, ~/.ssh, ~/.aws, ~/.netrc, keychains, and any file holding credentials or personal data",
+      "**Sensitive remote targets**: any host, namespace, or container whose name carries `prod` or `production` as a whole word or name segment",
+      "**Default branches**: main (or the repo default); do not assume branches are unprotected",
+      "Per-repo detail lives in each repo's .claude/settings.local.json"
+    ]
+  },
+  "enabledPlugins": {
+    "pyright-lsp@claude-plugins-official": true
+  }
+}
