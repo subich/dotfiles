@@ -1,4 +1,12 @@
 #!/usr/bin/env bash
+#
+# tmux project switcher: pick an open window or a git repository.
+#
+# Usage: sessionizer                    interactive picker
+#        sessionizer --list             print picker candidates (used by reload)
+#        sessionizer --preview T TARGET preview pane for the fzf preview
+#        sessionizer --kill T TARGET    kill a window (ctrl-x)
+#        sessionizer --split T TARGET   open a project in a split (ctrl-o)
 
 set -euo pipefail
 
@@ -14,26 +22,142 @@ if [[ -z "${TMUX:-}" ]]; then
   exit 1
 fi
 
-list_candidates() {
-  tmux list-windows \
-    -F $'window\t[window] #{window_index}: #{window_name} — #{pane_current_path}\t#{window_id}'
+self="${BASH_SOURCE[0]}"
 
-  while IFS= read -r directory; do
-    [[ -d "${directory}" ]] || continue
-    printf 'project\t[project] %s — %s\t%s\n' \
-      "${directory##*/}" "${directory}" "${directory}"
-  done < <(zoxide query --list 2>/dev/null)
+# Directories outside zoxide's history that are scanned for git roots.
+# Each entry is "max-depth directory"; depth is counted to the .git entry.
+scan_roots=(
+  "4 ${HOME}/Developer"
+  "1 ${HOME}/.local/share/chezmoi"
+)
+
+tilde_path() {
+  if [[ "$1" == "${HOME}" ]]; then
+    printf '~'
+  elif [[ "$1" == "${HOME}/"* ]]; then
+    printf '~/%s' "${1#"${HOME}"/}"
+  else
+    printf '%s' "$1"
+  fi
 }
 
+# Print directories that are git roots, from zoxide history and the scan roots.
+# .git is a directory, or a file for worktrees and submodules.
+list_repo_dirs() {
+  {
+    zoxide query --list 2>/dev/null || true
+
+    if command -v fd >/dev/null 2>&1; then
+      local entry depth root
+      for entry in "${scan_roots[@]}"; do
+        depth="${entry%% *}"
+        root="${entry#* }"
+        [[ -d "${root}" ]] || continue
+        fd --hidden --no-ignore --absolute-path \
+          --type directory --type file \
+          --max-depth "${depth}" \
+          --exclude node_modules --exclude .terraform --exclude .venv \
+          --format '{//}' '^\.git$' "${root}" 2>/dev/null || true
+      done
+    fi
+  } | awk '!seen[$0]++'
+}
+
+list_candidates() {
+  local active activity window_index window_name pane_path window_id
+  local directory open_paths="" branch git_dir common_dir label kind
+
+  # Recently used windows first, the current window last.
+  while IFS=$'\t' read -r active activity window_index window_name pane_path window_id; do
+    printf 'window\t[window] %s: %s — %s\t%s\n' \
+      "${window_index}" "${window_name}" "$(tilde_path "${pane_path}")" "${window_id}"
+  done < <(
+    tmux list-windows -F \
+      $'#{window_active}\t#{window_activity}\t#{window_index}\t#{window_name}\t#{pane_current_path}\t#{window_id}' |
+      sort -t $'\t' -k1,1n -k2,2nr
+  )
+
+  # Projects that already have a window are hidden: the window entry covers them.
+  open_paths="$(tmux list-panes -s -F '#{pane_current_path}')"
+  open_paths=$'\n'"${open_paths}"$'\n'
+
+  while IFS= read -r directory; do
+    [[ -e "${directory}/.git" ]] || continue
+    [[ "${open_paths}" == *$'\n'"${directory}"$'\n'* ]] && continue
+
+    branch="" git_dir="" common_dir=""
+    {
+      IFS= read -r git_dir || true
+      IFS= read -r common_dir || true
+      IFS= read -r branch || true
+    } < <(git -C "${directory}" rev-parse --git-dir --git-common-dir --abbrev-ref HEAD 2>/dev/null || true)
+
+    kind="project"
+    label="${directory##*/}"
+    if [[ -n "${git_dir}" && "${git_dir}" != "${common_dir}" ]]; then
+      kind="worktree"
+    fi
+    [[ -n "${branch}" ]] && label+=" (${branch})"
+
+    printf 'project\t[%s] %s — %s\t%s\n' \
+      "${kind}" "${label}" "$(tilde_path "${directory}")" "${directory}"
+  done < <(list_repo_dirs)
+}
+
+case "${1:-}" in
+  --list)
+    list_candidates
+    exit 0
+    ;;
+  --preview)
+    candidate_type="$2"
+    target="$3"
+    if [[ "${candidate_type}" == "window" ]]; then
+      tmux capture-pane -ep -t "${target}" 2>/dev/null || true
+    else
+      git -C "${target}" -c color.ui=always status -sb 2>/dev/null || true
+      printf '\n'
+      git -C "${target}" -c color.ui=always log --oneline -n 8 2>/dev/null || true
+    fi
+    exit 0
+    ;;
+  --kill)
+    # Refuse to kill the current window: the picker runs on top of it.
+    if [[ "$2" == "window" ]] &&
+      [[ "$(tmux display-message -p -t "$3" '#{window_active}')" != "1" ]]; then
+      tmux kill-window -t "$3"
+    fi
+    exit 0
+    ;;
+  --split)
+    if [[ "$2" == "project" ]]; then
+      tmux split-window -h -t "${TMUX_PANE:-}" -c "$3"
+    fi
+    exit 0
+    ;;
+esac
+
+self_quoted="$(printf '%q' "${self}")"
+
 selection="$(
+  # fzf may exit before the candidate producer finishes, causing SIGPIPE.
+  # Only the fzf exit status determines whether the selection was accepted.
+  set +o pipefail
   list_candidates | fzf \
+    --layout=reverse \
     --border=none \
     --cycle \
+    --tiebreak=index \
     --delimiter=$'\t' \
     --height=100% \
     --no-multi \
     --prompt='project> ' \
-    --with-nth=2
+    --with-nth=2 \
+    --header='enter: open  ctrl-x: kill window  ctrl-o: open in split' \
+    --preview="${self_quoted} --preview {1} {3}" \
+    --preview-window='right,50%,border-left' \
+    --bind "ctrl-x:execute-silent(${self_quoted} --kill {1} {3})+reload(${self_quoted} --list)" \
+    --bind "ctrl-o:execute-silent(${self_quoted} --split {1} {3})+abort"
 )" || exit 0
 
 [[ -n "${selection}" ]] || exit 0
