@@ -132,6 +132,7 @@ set -g @catppuccin_window_status_style "rounded"
 set -g @catppuccin_window_text " #W"
 set -g @catppuccin_window_current_text " #W#{?window_zoomed_flag, 󰍉,}"
 run "~/.config/tmux/themes/catppuccin/catppuccin.tmux"
+set -g window-status-current-style none
 
 # Keep the status line focused on workspace context rather than system metrics.
 # Show contextual controls while a custom key table is active.
