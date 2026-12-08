@@ -25,7 +25,8 @@ setw -g automatic-rename on
 # last space so the whole prefix is retained; only the final space-delimited
 # token is treated as the path. Single quotes are required: in a double-quoted
 # value, source-file reads \1 as an octal escape and errors on the multibyte "…".
-setw -g automatic-rename-format '#{s|^(.* )[^ ]*/([^/ ]*)$|\1…/\2|:pane_title}'
+set -g @short_pane_title '#{s|^(.* )[^ ]*/([^/ ]*)$|\1…/\2|:pane_title}'
+setw -g automatic-rename-format '#{E:@short_pane_title}'
 set -g set-titles on
 set -g set-titles-string "#S — #{pane_title}"
 set -g status-interval 5
@@ -129,8 +130,8 @@ set -g @continuum-restore "on"
 
 # Theme
 set -g @catppuccin_window_status_style "rounded"
-set -g @catppuccin_window_text " #{=/12/…:window_name}"
-set -g @catppuccin_window_current_text " #W#{?window_zoomed_flag, 󰍉,}"
+set -g @catppuccin_window_text ' #{=/12/…:#{E:@short_pane_title}}'
+set -g @catppuccin_window_current_text ' #{E:@short_pane_title}#{?window_zoomed_flag, 󰍉,}'
 run "~/.config/tmux/themes/catppuccin/catppuccin.tmux"
 set -g window-status-current-style none
 

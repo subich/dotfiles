@@ -176,6 +176,4 @@ while IFS=$'\t' read -r window_id pane_id pane_path; do
   fi
 done < <(tmux list-panes -s -F $'#{window_id}\t#{pane_id}\t#{pane_current_path}')
 
-window_name="${target##*/}"
-window_name="${window_name//:/-}"
-tmux new-window -n "${window_name}" -c "${target}"
+tmux new-window -c "${target}"
