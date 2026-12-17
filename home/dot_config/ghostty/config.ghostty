@@ -13,7 +13,7 @@ background-opacity = 1.0
 background-opacity-cells = true
 macos-titlebar-proxy-icon = hidden
 macos-titlebar-style = transparent
-macos-window-buttons = hidden
+macos-window-buttons = visible
 window-step-resize = true
 window-theme = system
 
