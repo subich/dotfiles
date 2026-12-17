@@ -145,6 +145,7 @@ set -g status-right "   #{E:@catppuccin_status_session}"
 set -ag status-right "#{E:@catppuccin_status_application}"
 {{- if eq .profile "work" }}
 source-file "~/.config/tmux/packages/kiro/kiro.conf"
+source-file "~/.config/tmux/packages/codex/codex.conf"
 {{- end }}
 {{- if eq .profile "personal" }}
 source-file "~/.config/tmux/packages/claude/claude.conf"

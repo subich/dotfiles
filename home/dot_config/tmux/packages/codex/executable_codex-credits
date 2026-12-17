@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""Print Codex subscription usage for tmux."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import json
+import math
+import os
+import subprocess
+import tempfile
+import time
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from pathlib import Path
+from typing import Literal, Protocol, Self, TypedDict
+from urllib.request import Request, urlopen
+
+_API_URL = "https://chatgpt.com/backend-api/wham/usage"
+_CACHE_PATH = Path.home() / "Library" / "Caches" / "codex" / "codex-credits.json"
+_AUTH_PATH = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "auth.json"
+_CACHE_TTL_SECONDS = 300
+_HTTP_TIMEOUT_SECONDS = 5.0
+_MEDIUM_THRESHOLD = 80
+_HIGH_THRESHOLD = 100
+
+
+def _read_threshold(
+    option_name: str,
+    default: int,
+    get_option: Callable[[str], str | None],
+) -> int:
+    """Return a configured threshold or its default value."""
+    value = get_option(option_name)
+    try:
+        return int(value) if value is not None else default
+    except ValueError:
+        return default
+
+
+def _status_for_output(
+    output: str,
+    get_option: Callable[[str], str | None],
+) -> Literal["low", "medium", "high"]:
+    """Return the configured status for a percentage output string."""
+    try:
+        percentage = int(output.removesuffix("%"))
+    except ValueError:
+        return "low"
+    if not output.endswith("%"):
+        return "low"
+    medium_threshold = _read_threshold(
+        "@codex_medium_thresh",
+        _MEDIUM_THRESHOLD,
+        get_option,
+    )
+    high_threshold = _read_threshold(
+        "@codex_high_thresh",
+        _HIGH_THRESHOLD,
+        get_option,
+    )
+    if percentage >= high_threshold:
+        return "high"
+    if percentage >= medium_threshold:
+        return "medium"
+    return "low"
+
+
+class _CachedUsage(TypedDict):
+    used_percent: float
+
+
+def _cacheable_usage(response: Mapping[str, object]) -> _CachedUsage:
+    """Keep the most constrained available Codex rate-limit window."""
+    rate_limit = response.get("rate_limit")
+    if not isinstance(rate_limit, Mapping):
+        raise TypeError("Codex rate limits are invalid")
+    values = []
+    for window in ("primary_window", "secondary_window"):
+        limit = rate_limit.get(window)
+        if limit is None:
+            continue
+        if not isinstance(limit, Mapping):
+            raise TypeError("Codex usage window is invalid")
+        value = limit.get("used_percent")
+        if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+            raise TypeError("Codex utilization is invalid")
+        values.append(float(value))
+    if not values:
+        raise ValueError("Codex usage is unavailable")
+    return {"used_percent": max(values)}
+
+
+def format_usage(usage: _CachedUsage | None) -> str:
+    """Format the most constrained Codex usage window for tmux."""
+    if usage is None:
+        return "Codex unavailable"
+    return f"{round(usage['used_percent'])}%"
+
+
+def _get_tmux_option(option_name: str) -> str | None:
+    """Read one tmux option without exposing subprocess calls to format logic."""
+    try:
+        result = subprocess.run(
+            ["tmux", "show-option", "-gv", option_name],
+            capture_output=True,
+            check=True,
+            text=True,
+            timeout=1.0,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout.strip() or None
+
+
+def _format_output(
+    output: str,
+    output_mode: str,
+    get_option: Callable[[str], str | None],
+) -> str:
+    """Return a percentage or the configured color for its usage status."""
+    if output_mode == "percentage":
+        return output
+    color_type = "fg" if output_mode == "fg-color" else "bg"
+    status = _status_for_output(output, get_option)
+    return get_option(f"@codex_{status}_{color_type}_color") or ""
+
+
+def load_access_token(auth_path: Path = _AUTH_PATH) -> tuple[str, str | None]:
+    """Read the Codex CLI's existing ChatGPT credentials."""
+    credentials = json.loads(auth_path.read_text(encoding="utf-8"))
+    if not isinstance(credentials, dict) or not isinstance(credentials.get("tokens"), dict):
+        raise TypeError("Codex credentials are unavailable")
+    tokens = credentials["tokens"]
+    access_token = tokens.get("access_token")
+    account_id = tokens.get("account_id")
+    if not isinstance(access_token, str) or not access_token:
+        raise TypeError("Codex access token is invalid")
+    if account_id is not None and not isinstance(account_id, str):
+        raise TypeError("Codex account ID is invalid")
+    return access_token, account_id
+
+
+class _HttpResponse(Protocol):
+    def __enter__(self) -> Self: ...
+
+    def __exit__(
+        self,
+        exception_type: object,
+        exception: object,
+        traceback: object,
+    ) -> bool | None: ...
+
+    def read(self) -> bytes: ...
+
+
+class _UrlOpener(Protocol):
+    def __call__(self, request: Request, timeout: float) -> _HttpResponse: ...
+
+
+def fetch_usage(
+    credentials: tuple[str, str | None],
+    open_url: _UrlOpener = urlopen,
+) -> Mapping[str, object]:
+    """Get the current subscription usage from the Codex OAuth usage API."""
+    access_token, account_id = credentials
+    headers = {"Authorization": f"Bearer {access_token}", "User-Agent": "codex-cli"}
+    if account_id:
+        headers["ChatGPT-Account-Id"] = account_id
+    request = Request(
+        _API_URL,
+        headers=headers,
+        method="GET",
+    )
+    with open_url(request, timeout=_HTTP_TIMEOUT_SECONDS) as response:
+        decoded_response = json.loads(response.read().decode("utf-8"))
+    if not isinstance(decoded_response, dict):
+        raise TypeError("Codex usage response is invalid")
+    return decoded_response
+
+
+def read_cache(cache_path: Path) -> tuple[float, _CachedUsage | None] | None:
+    """Read a valid cache entry; a None usage records a failed attempt."""
+    try:
+        cache = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(cache, dict):
+        return None
+    timestamp = cache.get("timestamp")
+    usage = cache.get("usage")
+    if isinstance(timestamp, bool) or not isinstance(timestamp, int | float):
+        return None
+    if usage is None:
+        return float(timestamp), None
+    if not isinstance(usage, dict):
+        return None
+    try:
+        return float(timestamp), _cacheable_usage(
+            {"rate_limit": {"primary_window": usage}}
+        )
+    except (KeyError, TypeError):
+        return None
+
+
+def write_cache(
+    cache_path: Path,
+    timestamp: float,
+    usage: _CachedUsage | None,
+) -> None:
+    """Write the usage data needed by tmux without retaining account details."""
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    # Replace the file atomically so a reader never sees a partial write.
+    with tempfile.NamedTemporaryFile(
+        "w",
+        dir=cache_path.parent,
+        prefix=f".{cache_path.name}.",
+        delete=False,
+        encoding="utf-8",
+    ) as temp_file:
+        temp_path = Path(temp_file.name)
+        try:
+            json.dump({"timestamp": timestamp, "usage": usage}, temp_file)
+        except BaseException:
+            temp_file.close()
+            temp_path.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(temp_path, cache_path)
+    except BaseException:
+        temp_path.unlink(missing_ok=True)
+        raise
+
+
+@contextlib.contextmanager
+def _refresh_lock(cache_path: Path) -> Iterator[None]:
+    """Serialize refreshes across the concurrent tmux status commands.
+
+    tmux runs the percentage, fg-color, and bg-color commands at the same
+    time. Without a lock, each one calls the API when the cache expires.
+    """
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = cache_path.with_name(f"{cache_path.name}.lock")
+    with lock_path.open("w") as lock_file:
+        fcntl.flock(lock_file, fcntl.LOCK_EX)
+        yield
+
+
+def get_output(
+    *,
+    clock: Callable[[], float],
+    read_cache: Callable[[], tuple[float, _CachedUsage | None] | None],
+    write_cache: Callable[[float, _CachedUsage | None], None],
+    load_access_token: Callable[[], tuple[str, str | None]],
+    fetch_usage: Callable[[tuple[str, str | None]], Mapping[str, object]],
+) -> str:
+    """Get tmux status text from cache or refresh it from the Codex API."""
+    now = clock()
+    cached_usage = read_cache()
+    stale_usage: _CachedUsage | None = None
+    if cached_usage is not None:
+        cached_at, stale_usage = cached_usage
+        if now - cached_at < _CACHE_TTL_SECONDS:
+            return format_usage(stale_usage)
+    try:
+        usage = _cacheable_usage(fetch_usage(load_access_token()))
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        json.JSONDecodeError,
+        KeyError,
+        TypeError,
+        ValueError,
+    ):
+        # Save the attempt time with the last known usage so retries wait out
+        # the TTL; retrying every status interval keeps the API rate limit
+        # tripped.
+        usage = stale_usage
+    # A cache that cannot be written only costs an extra API call next time.
+    with contextlib.suppress(OSError):
+        write_cache(now, usage)
+    return format_usage(usage)
+
+
+def _parse_output_mode(argv: Sequence[str] | None = None) -> str:
+    """Parse the optional tmux output mode."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "output_mode",
+        choices=("percentage", "fg-color", "bg-color"),
+        default="percentage",
+        nargs="?",
+        help="Print usage percentage, foreground color, or background color.",
+    )
+    return parser.parse_args(argv).output_mode
+
+
+def main(
+    *,
+    cache_path: Path = _CACHE_PATH,
+    clock: Callable[[], float] = time.time,
+    load_access_token: Callable[[], tuple[str, str | None]] = load_access_token,
+    fetch_usage: Callable[[tuple[str, str | None]], Mapping[str, object]] = fetch_usage,
+    output_mode: str = "percentage",
+    get_option: Callable[[str], str | None] = _get_tmux_option,
+    print_output: Callable[[str], object] = print,
+) -> int:
+    """Print Codex usage or a configured tmux status color."""
+    with _refresh_lock(cache_path):
+        output = get_output(
+            clock=clock,
+            read_cache=lambda: read_cache(cache_path),
+            write_cache=lambda timestamp, usage: write_cache(
+                cache_path, timestamp, usage
+            ),
+            load_access_token=load_access_token,
+            fetch_usage=fetch_usage,
+        )
+    print_output(_format_output(output, output_mode, get_option))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(output_mode=_parse_output_mode()))
