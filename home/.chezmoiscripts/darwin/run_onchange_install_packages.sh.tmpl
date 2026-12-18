@@ -1,6 +1,6 @@
 #!/bin/sh
 
-# .Brewfile hash: {{ include "dot_Brewfile.tmpl" | sha256sum }}
+# .Brewfile hash: {{ includeTemplate "dot_Brewfile.tmpl" . | sha256sum }}
 system_type=$(uname -s)
 
 HOMEBREW_INSTALL_URL="https://raw.githubusercontent.com/Homebrew/install/master/install.sh"

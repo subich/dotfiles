@@ -9,11 +9,29 @@
 **/__pycache__
 **/__pycache__/**
 
-# The Claude Code config is for personal development only.
-{{ if eq .profile "work" -}}
+{{ $kiro := get . "enable_kiro" | default false -}}
+{{ $codex := get . "enable_codex" | default false -}}
+{{ $claude := get . "enable_claude" | default false -}}
+{{ $copilot := get . "enable_copilot" | default false -}}
+{{ if not $claude -}}
 .claude
 .claude/**
-{{- end }}
+.config/tmux/packages/claude
+.config/tmux/packages/claude/**
+{{ end -}}
+{{ if not $codex -}}
+.config/tmux/packages/codex
+.config/tmux/packages/codex/**
+{{ end -}}
+{{ if not $copilot -}}
+.config/tmux/packages/copilot
+.config/tmux/packages/copilot/**
+{{ end -}}
+{{ if not $kiro -}}
+.config/tmux/packages/kiro
+.config/tmux/packages/kiro/**
+.config/nvim/lua/plugins/ai.lua
+{{ end }}
 
 # Ignore non-macOS files.
 {{ if ne .chezmoi.os "darwin" }}

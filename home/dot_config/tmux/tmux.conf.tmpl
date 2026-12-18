@@ -1,3 +1,8 @@
+{{- $providers := list }}
+{{- range list "kiro" "codex" "claude" "copilot" }}
+{{- if get $ (printf "enable_%s" .) }}{{ $providers = append $providers . }}{{ end }}
+{{- end }}
+
 # Terminal capabilities
 set -g default-terminal "tmux-256color"
 set -as terminal-features ",*:RGB:clipboard:hyperlinks:osc7:extkeys"
@@ -123,8 +128,7 @@ set -g @plugin "tmux-plugins/tmux-resurrect"
 set -g @plugin "tmux-plugins/tmux-continuum"
 set -g @plugin "tmux-plugins/tpm"
 
-# Restore layouts and working directories, but not Kiro processes or scrollback.
-# Resume Kiro conversations explicitly with prefix C-k after restoration.
+# Restore layouts and working directories without capturing scrollback.
 set -g @resurrect-capture-pane-contents "off"
 set -g @continuum-restore "on"
 
@@ -150,12 +154,12 @@ set -g status-left-length 80
 set -g status-left '#[align=absolute-centre]#{?#{==:#{client_key_table},resize},#[fg=#11111b#,bg=#f38ba8#,bold] RESIZE #[fg=#cdd6f4#,bg=#313244#,nobold] h/j/k/l:10  H/J/K/L:30  Esc:exit ,#{?#{==:#{client_key_table},split},#[fg=#11111b#,bg=#f9e2af#,bold] SPLIT #[fg=#cdd6f4#,bg=#313244#,nobold] h/j/k/l:create pane ,}}'
 set -g status-right "   #{E:@catppuccin_status_session}"
 set -ag status-right '#{?#{>=:#{client_width},80},#{E:@catppuccin_status_application},}'
-{{- if eq .profile "work" }}
-source-file "~/.config/tmux/packages/kiro/kiro.conf"
-source-file "~/.config/tmux/packages/codex/codex.conf"
+{{- range $providers }}
+source-file "~/.config/tmux/packages/{{ . }}/{{ . }}.conf"
 {{- end }}
-{{- if eq .profile "personal" }}
-source-file "~/.config/tmux/packages/claude/claude.conf"
+{{- if $providers }}
+# Full modules on wide clients; compact values or the highest usage on smaller ones.
+set -ag status-right '#{?#{>=:#{client_width},100},{{ range $providers }}#{E:@catppuccin_status_{{ . }}}{{ end }},#{?#{>=:#{client_width},60},#(~/.config/tmux/packages/usage/usage-status compact {{ join " " $providers }}),#{?#{>=:#{client_width},40},#(~/.config/tmux/packages/usage/usage-status highest {{ join " " $providers }}),}}}'
 {{- end }}
 set -ag status-right '#{?#{>=:#{client_width},160},#{E:@catppuccin_status_cpu},}'
 set -ag status-right '#{?#{>=:#{client_width},100},#{E:@catppuccin_status_battery},}'

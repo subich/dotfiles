@@ -15,6 +15,11 @@
   email = {{ $email | quote }}
   gpg_signingkey = {{ $gpg_signingkey | quote }}
   additional_path_entries = []
+  # Set each provider independently. Existing values are retained by init.
+  enable_kiro = {{ if hasKey . "enable_kiro" }}{{ .enable_kiro }}{{ else }}false{{ end }}
+  enable_codex = {{ if hasKey . "enable_codex" }}{{ .enable_codex }}{{ else }}false{{ end }}
+  enable_claude = {{ if hasKey . "enable_claude" }}{{ .enable_claude }}{{ else }}false{{ end }}
+  enable_copilot = {{ if hasKey . "enable_copilot" }}{{ .enable_copilot }}{{ else }}false{{ end }}
 
 [merge]
   command = "nvim"

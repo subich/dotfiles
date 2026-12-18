@@ -3,6 +3,11 @@
 # Sync (cleanup):
 #   brew bundle --global --force cleanup
 
+{{- $kiro := get . "enable_kiro" | default false }}
+{{- $codex := get . "enable_codex" | default false }}
+{{- $claude := get . "enable_claude" | default false }}
+{{- $copilot := get . "enable_copilot" | default false }}
+
 cask_args appdir: "/Applications", require_sha: true
 
 # ── Common ────────────────────────────────────────────────────────────────────
@@ -45,11 +50,6 @@ cask "font-jetbrains-mono-nerd-font"
 cask "ghostty"
 cask "raycast"
 
-# ── Personal only ─────────────────────────────────────────────────────────────
-{{- if eq .profile "personal" }}
-cask "copilot-cli"
-{{- end }}
-
 # ── Work only ─────────────────────────────────────────────────────────────────
 {{- if eq .profile "work" }}
 tap "hashicorp/tap"
@@ -58,5 +58,18 @@ brew "aws-cdk"
 brew "awscli"
 brew "hashicorp/tap/terraform"
 
+{{- end }}
+
+# ── AI providers ──────────────────────────────────────────────────────────────
+{{- if $kiro }}
 cask "kiro-cli"
+{{- end }}
+{{- if $codex }}
+cask "codex"
+{{- end }}
+{{- if $claude }}
+cask "claude-code"
+{{- end }}
+{{- if $copilot }}
+cask "copilot-cli"
 {{- end }}

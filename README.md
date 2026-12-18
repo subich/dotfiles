@@ -35,6 +35,27 @@ On first run, `chezmoi init` will prompt for:
 | `email` | Used in `~/.gitconfig` |
 | `gpg_signingkey` | SSH signing key (public key or 1Password key reference) used for commit signing |
 
+AI providers can be enabled independently in the `[data]` section of
+`~/.config/chezmoi/chezmoi.toml`:
+
+```toml
+enable_kiro = true
+enable_codex = true
+enable_claude = false
+enable_copilot = false
+```
+
+These switches control the provider's Brewfile entry, tmux usage indicator,
+and provider-specific managed configuration. Every provider defaults to false,
+independently of the profile, including in existing configurations where the
+setting is absent. Run `chezmoi apply`, then reload tmux
+with `prefix R` after changing the settings. Disabling a provider stops managing
+its ignored files; it does not remove existing files or uninstall its CLI.
+The status line shows full modules on wide terminals, compact values below 100
+columns, and the highest available usage below 60 columns (down to 40 columns).
+Enabled providers also get shell aliases: `ki` for Kiro, `cx` for Codex, `cl` for
+Claude, and `co` for Copilot. `kr` opens Kiro's resume picker.
+
 ## Install
 
 **Remote install** (new machine, installs chezmoi if needed, then applies from GitHub):
@@ -66,7 +87,8 @@ wt prune                           # remove stale worktree metadata
 ```
 
 Set `GIT_WORKTREE_HOME` to override the storage root. The agent command defaults to
-`kiro-cli chat`; override it for another tool, including any arguments:
+the first enabled provider (Kiro, Codex, Claude, then Copilot); override it for another tool,
+including any arguments. If no provider is enabled, set the command explicitly:
 
 ```sh
 export GIT_WORKTREE_AGENT_COMMAND='claude'

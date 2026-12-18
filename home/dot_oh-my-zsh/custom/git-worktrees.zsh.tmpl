@@ -1,3 +1,9 @@
+{{- $kiro := get . "enable_kiro" | default false -}}
+{{- $codex := get . "enable_codex" | default false -}}
+{{- $claude := get . "enable_claude" | default false -}}
+{{- $copilot := get . "enable_copilot" | default false -}}
+{{- $agent := "" -}}
+{{- if $kiro }}{{ $agent = "kiro-cli chat" }}{{ else if $codex }}{{ $agent = "codex" }}{{ else if $claude }}{{ $agent = "claude" }}{{ else if $copilot }}{{ $agent = "copilot" }}{{ end -}}
 # Manage isolated Git worktrees for parallel and agentic development.
 #
 #   wt <branch> [base]        Create/reopen a worktree and enter it.
@@ -8,7 +14,7 @@
 #   wt list                   List worktrees.
 #   wt prune                  Prune stale Git worktree metadata.
 #
-# Set GIT_WORKTREE_AGENT_COMMAND to override the default "kiro-cli chat".
+# Set GIT_WORKTREE_AGENT_COMMAND to override the configured default.
 function wt() {
   emulate -L zsh
   setopt local_options no_unset pipe_fail
@@ -28,14 +34,14 @@ function wt() {
   wt prune                  prune stale worktree metadata
 
 environment:
-  GIT_WORKTREE_AGENT_COMMAND  agent command (default: kiro-cli chat)'
+  GIT_WORKTREE_AGENT_COMMAND  agent command (default: {{ if $agent }}{{ $agent }}{{ else }}none{{ end }})'
     return 0
   fi
 
   if [[ "$branch" == "agent" || "$branch" == "a" ]]; then
     local agent_branch="${2:-}"
     local agent_base="${3:-HEAD}"
-    local agent_command="${GIT_WORKTREE_AGENT_COMMAND-kiro-cli chat}"
+    local agent_command="${GIT_WORKTREE_AGENT_COMMAND-{{ $agent }}}"
     local -a agent_argv
     agent_argv=("${(z)agent_command}")
 
@@ -44,7 +50,7 @@ environment:
       return 2
     fi
     if (( ${#agent_argv} == 0 )); then
-      print -u2 "wt: GIT_WORKTREE_AGENT_COMMAND cannot be empty"
+      print -u2 "wt: set GIT_WORKTREE_AGENT_COMMAND to an agent command"
       return 2
     fi
     if ! command -v "${agent_argv[1]}" >/dev/null 2>&1; then

@@ -12,10 +12,20 @@ alias_if ping='prettyping --nolegend'
 
 alias_if awslocal="aws --endpoint-url 'http://localhost:4566'"
 
-alias_if c="copilot"
-
-alias_if k="kiro-cli"
+# AI providers
+{{- if get . "enable_copilot" }}
+alias_if co="copilot"
+{{- end }}
+{{- if get . "enable_claude" }}
+alias_if cl="claude"
+{{- end }}
+{{- if get . "enable_codex" }}
+alias_if cx="codex"
+{{- end }}
+{{- if get . "enable_kiro" }}
+alias_if ki="kiro-cli"
 alias_if kr="kiro-cli chat --resume-picker"
+{{- end }}
 
 unset -f alias_if
 
