@@ -51,5 +51,7 @@ paths:
 ## Tests
 
 - Use the repo's runner (Vitest, `node --test`, Playwright).
-- Mock the network at the boundary. Use synthetic data, never real accounts.
+- Mocks are a last resort (see the global rule). Mock only the network at
+  the boundary, and only when the real backend is impractical. Use
+  synthetic data, never real accounts.
 - Prefer user-visible queries (`getByRole`, `getByLabel`) in UI tests.

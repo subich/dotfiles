@@ -71,8 +71,11 @@ each waiver.
 - Fixtures over inheritance; `@pytest.mark.parametrize` for tables;
   `tmp_path` and `monkeypatch` over ad-hoc setup.
 - `pytest.raises(..., match=...)` for errors.
-- Mock external services at the boundary. Never hit real services in unit
-  tests.
+- Mocks are a last resort (see the global rule). Use a real database
+  session (SQLite in memory, or a disposable PostgreSQL), `TestClient`, and
+  `tmp_path` instead. Mock only external services, at the boundary, and never
+  hit real third-party services. Avoid `MagicMock` sessions and
+  `assert_called*` checks standing in for observable results.
 - Cover the unhappy path. Make each assertion match the test's name.
 - Keep tests deterministic: no wall-clock, random, or ordering dependence.
 - A regression test must fail when the fix is reverted.

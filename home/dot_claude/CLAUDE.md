@@ -49,6 +49,11 @@ End with a next step or question when needed. No sign-off.
   exception handling, or suppressions just to make a check pass.
 - Explicit timeouts on network calls. Re-runnable work stays idempotent.
 - For a bug, first write a test that reproduces it.
+- Mock only when there is no practical real alternative: a paid or remote
+  third-party service, the clock, randomness, or a race a test cannot
+  schedule. Prefer real code, real databases (in-memory or disposable),
+  temp files, and fakes the project already has. Justify each mock in a
+  comment. Test behaviour through public interfaces, not calls on mocks.
 - Do not add dependencies, change toolchains, or adopt new linters unless the
   task requires it.
 
