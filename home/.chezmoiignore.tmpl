@@ -15,21 +15,18 @@
 {{ $copilot := get . "enable_copilot" | default false -}}
 {{ if not $claude -}}
 .claude
-.claude/**
 .config/tmux/packages/claude
-.config/tmux/packages/claude/**
 {{ end -}}
 {{ if not $codex -}}
+.codex
 .config/tmux/packages/codex
-.config/tmux/packages/codex/**
 {{ end -}}
 {{ if not $copilot -}}
 .config/tmux/packages/copilot
-.config/tmux/packages/copilot/**
 {{ end -}}
 {{ if not $kiro -}}
+.kiro
 .config/tmux/packages/kiro
-.config/tmux/packages/kiro/**
 .config/nvim/lua/plugins/ai.lua
 {{ end }}
 
