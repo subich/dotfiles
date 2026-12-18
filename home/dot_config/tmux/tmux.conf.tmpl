@@ -130,19 +130,26 @@ set -g @continuum-restore "on"
 
 # Theme
 set -g @catppuccin_window_status_style "rounded"
-set -g @catppuccin_window_text ' #{=/12/…:#{E:@short_pane_title}}'
-set -g @catppuccin_window_current_text ' #{E:@short_pane_title}#{?window_zoomed_flag, 󰍉,}'
+set -g @catppuccin_window_text ' #{?#{<:#{client_width},100},#{=/8/…:#{E:@short_pane_title}},#{=/12/…:#{E:@short_pane_title}}}'
+set -g @catppuccin_window_current_text ' #{?#{<:#{client_width},100},#{=/12/…:#{E:@short_pane_title}},#{E:@short_pane_title}}#{?window_zoomed_flag, 󰍉,}'
 set -g @catppuccin_date_time_text " %Y-%m-%d %-I:%M %p"
+# Use the plugins' scripts directly so these modules can be expanded lazily
+# inside width conditionals instead of interpolated into their syntax.
+set -g @catppuccin_cpu_text ' #(~/.config/tmux/plugins/tmux-cpu/scripts/cpu_percentage.sh)'
+set -g @catppuccin_status_cpu_text_fg '#(~/.config/tmux/plugins/tmux-cpu/scripts/cpu_fg_color.sh)'
+set -g @catppuccin_status_cpu_text_bg '#(~/.config/tmux/plugins/tmux-cpu/scripts/cpu_bg_color.sh)'
+set -g @catppuccin_battery_icon '#(~/.config/tmux/plugins/tmux-battery/scripts/battery_icon.sh) '
+set -g @catppuccin_battery_text ' #(~/.config/tmux/plugins/tmux-battery/scripts/battery_percentage.sh)'
 run "~/.config/tmux/themes/catppuccin/catppuccin.tmux"
 set -g window-status-current-style none
 
-# Keep the status line focused on workspace context rather than system metrics.
+# Leave progressively more room for windows on narrower clients.
 # Show contextual controls while a custom key table is active.
 set -g status-right-length 120
 set -g status-left-length 80
 set -g status-left '#[align=absolute-centre]#{?#{==:#{client_key_table},resize},#[fg=#11111b#,bg=#f38ba8#,bold] RESIZE #[fg=#cdd6f4#,bg=#313244#,nobold] h/j/k/l:10  H/J/K/L:30  Esc:exit ,#{?#{==:#{client_key_table},split},#[fg=#11111b#,bg=#f9e2af#,bold] SPLIT #[fg=#cdd6f4#,bg=#313244#,nobold] h/j/k/l:create pane ,}}'
 set -g status-right "   #{E:@catppuccin_status_session}"
-set -ag status-right "#{E:@catppuccin_status_application}"
+set -ag status-right '#{?#{>=:#{client_width},80},#{E:@catppuccin_status_application},}'
 {{- if eq .profile "work" }}
 source-file "~/.config/tmux/packages/kiro/kiro.conf"
 source-file "~/.config/tmux/packages/codex/codex.conf"
@@ -150,9 +157,9 @@ source-file "~/.config/tmux/packages/codex/codex.conf"
 {{- if eq .profile "personal" }}
 source-file "~/.config/tmux/packages/claude/claude.conf"
 {{- end }}
-set -agF status-right "#{E:@catppuccin_status_cpu}"
-set -agF status-right "#{E:@catppuccin_status_battery}"
-set -ag status-right "#{E:@catppuccin_status_date_time}"
+set -ag status-right '#{?#{>=:#{client_width},160},#{E:@catppuccin_status_cpu},}'
+set -ag status-right '#{?#{>=:#{client_width},100},#{E:@catppuccin_status_battery},}'
+set -ag status-right '#{?#{>=:#{client_width},130},#{E:@catppuccin_status_date_time},}'
 
 # Initialize TPM after all plugin declarations.
 run "~/.config/tmux/plugins/tpm/tpm"
