@@ -2,7 +2,15 @@
 
 set -eu
 
-source "${0:A:h}/../home/dot_oh-my-zsh/custom/git-worktrees.zsh"
+# git-worktrees.zsh is a chezmoi template, so render it before sourcing.
+# All provider flags are set explicitly so local chezmoi data cannot change
+# the default agent the tests expect.
+rendered="$(mktemp)"
+trap 'rm -f "$rendered"' EXIT
+chezmoi execute-template --source "${0:A:h}/../home" \
+  --override-data '{"enable_kiro":true,"enable_codex":false,"enable_claude":false,"enable_copilot":false}' \
+  < "${0:A:h}/../home/dot_oh-my-zsh/custom/git-worktrees.zsh.tmpl" > "$rendered"
+source "$rendered"
 
 function test_creates_and_enters_worktree() {
   local sandbox repo expected
