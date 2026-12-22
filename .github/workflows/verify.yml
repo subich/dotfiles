@@ -24,6 +24,10 @@ jobs:
               email = "test@example.com"
               gpg_signingkey = ""
               additional_path_entries = []
+              enable_kiro = true
+              enable_codex = true
+              enable_claude = true
+              enable_copilot = true
         run: |
           mkdir -p ~/.config/chezmoi
           echo "$CHEZMOI_CONFIG" > ~/.config/chezmoi/chezmoi.toml
